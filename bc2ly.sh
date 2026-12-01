@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # bc2ly.sh - wandelt eine kompakt notierte Generalbass-Bezifferung in \figures-Code für LilyPond um.
 #
-# Aufruf: ./bc2ly.sh [--fb=N] [--t=N/D] Eingabe.txt > bc.ily
+# Aufruf: ./bc2ly.sh [--fb=N] [--t=N/D] [--clip] Eingabe.txt > bc.ily
 #         (oder: cat Eingabe.txt | ./bc2ly.sh --t=3/4 > bc.ily)
-#         --fb=N    Nummer des ersten Takts der Datei (first bar, Standard: 1)
-#         --t=N/D   Taktart, Standard 4/4; z. B. --t=6/8, --t=3/4, --t=2/2
+#         --fb=N      Nummer des ersten Takts der Datei (first bar, Standard: 1)
+#         --t=N/D     Taktart, Standard 4/4; z. B. --t=6/8, --t=3/4, --t=2/2
+#         -c, --clip  Ausgabe zusätzlich in die Zwischenablage kopieren (nur wenn fehlerfrei)
 #         -h, --help  Hilfe anzeigen
 # In LilyPond:  \figures { \include "bc.ily" }
 #
@@ -13,7 +14,8 @@
 #                       das | ist optional (nur für mehrere Takte in einer Zeile)
 #   Ziffern/Dauer       65/2.    ->  <6 5>2.     (jede Ziffer ist eine Bezifferung; keine Leerzeichen im Akkord)
 #                       46/4     ->  <4 6>4
-#                       64+2/2   ->  <6 4+ 2>2   (+ - ! \\ bleiben an der davorstehenden Ziffer)
+#                       64+2/2   ->  <6 4+ 2>2   (+ - ! \ bleiben an der davorstehenden Ziffer)
+#   Durchgestrichen     6\/4     ->  <6\\>4      (\ oder \\ = durchgestrichene Ziffer; \+ und \! wie in LilyPond)
 #   Wiederholung        q/4      ->  q4          (letzter Akkord)
 #   Dauer weggelassen   /2 6     ->  s2 <6>2     (wie in LilyPond: übernimmt die letzte Dauer,
 #                                                 ohne den Multiplikator *n)
@@ -34,12 +36,15 @@ usage() {
 bc2ly.sh - wandelt eine kompakt notierte Generalbass-Bezifferung in \figures für LilyPond um
 
 AUFRUF
-  bc2ly.sh [--fb=N] [--t=N/D] [Datei] > bc.ily
+  bc2ly.sh [--fb=N] [--t=N/D] [--clip] [Datei] > bc.ily
   Ohne Datei wird von stdin gelesen.
 
 OPTIONEN
   --fb=N        Nummer des ersten Takts der Datei (first bar, Standard: 1)
   --t=N/D       Taktart, Standard 4/4; z. B. --t=6/8, --t=3/4, --t=2/2
+  -c, --clip    Ausgabe wie üblich ausgeben und zusätzlich in die Zwischenablage
+                kopieren (nur wenn es keine Fehler gibt). Benötigt pbcopy (macOS),
+                wl-copy / xclip / xsel (Linux) oder clip.exe (Windows, WSL, Git Bash).
   -h, --help    diese Hilfe anzeigen
 
 NOTATION
@@ -47,10 +52,10 @@ NOTATION
   Ein Ereignis ist:  Ziffern[/Dauer]
 
     65/2.      ->  <6 5>2.     jede Ziffer ist eine Bezifferung; keine Leerzeichen im Akkord
-    64+2/4     ->  <6 4+ 2>4   + - ! \\ bleiben an der davorstehenden Ziffer
+    64+2/4     ->  <6 4+ 2>4   + - ! \ bleiben an der davorstehenden Ziffer
     _!/2       ->  <_!>2       _ = leere Position
     - + !      ->  <_-> <_+> <_!>   ein Vorzeichen allein gilt für _ (auch +6/4 -> <_+ 6>4)
-    6\\/4      ->  <6\\>4      durchgestrichene Sexte
+    6\/4       ->  <6\\>4      durchgestrichene Ziffer (\ oder \\; \+ und \! gelten wie in LilyPond)
     q/4        ->  q4          wiederholt den letzten Akkord
     /2         ->  s2          Pause (Spacer)
     s  oder /  ->  s           Pause mit der zuletzt verwendeten Dauer (z. B. 6/2 s  ->  <6>2 s2)
@@ -67,7 +72,7 @@ AUSGABE
   Ein Takt pro Zeile, mit | und Taktnummer:   <6 5>2. q4 | % 12
   Ergibt ein Takt nicht die gewählte Taktart, erscheint eine Fehlermeldung mit der
   Zeilennummer, und die Taktnummer zählt nicht weiter. Exit-Code 1, wenn Fehler
-  aufgetreten sind.
+  aufgetreten sind (dann wird auch nichts in die Zwischenablage kopiert).
   Fehler erscheinen rot (Meldung, Quellzeile und erzeugter Takt), wenn die Ausgabe
   ein Terminal ist; in Dateien und Pipes gibt es keine Farbcodes. NO_COLOR=1 schaltet
   die Farben ab.
@@ -77,12 +82,27 @@ IN LILYPOND
 EOF
 }
 
+# Kopiert eine Datei in die Zwischenablage; probiert die gängigen Programme der Reihe nach
+# (macOS: pbcopy / Wayland: wl-copy / X11: xclip, xsel / Windows, WSL, Git Bash: clip.exe)
+copy_to_clipboard() {
+  local f=$1
+  if   command -v pbcopy >/dev/null 2>&1; then pbcopy < "$f"
+  elif [[ -n ${WAYLAND_DISPLAY:-} ]] && command -v wl-copy >/dev/null 2>&1; then wl-copy < "$f"
+  elif command -v xclip >/dev/null 2>&1; then xclip -selection clipboard < "$f"
+  elif command -v xsel >/dev/null 2>&1; then xsel --clipboard --input < "$f"
+  elif command -v clip.exe >/dev/null 2>&1; then clip.exe < "$f"
+  else return 1
+  fi
+}
+
 start=1
 timesig="4/4"
 file=""
+clip=0
 for arg in "$@"; do
   case $arg in
     -h|--help) usage; exit 0 ;;
+    -c|--clip) clip=1 ;;
     --fb=*)    start=${arg#--fb=} ;;
     --t=*)     timesig=${arg#--t=} ;;
     -*)        echo "Unbekannte Option: $arg (siehe --help)" >&2; exit 2 ;;
@@ -104,6 +124,13 @@ lineno=0
 errors=0
 lastdur=""       # zuletzt verwendete Dauer (ohne *n); Ereignisse ohne Dauer übernehmen sie
 
+# --clip: eine Kopie der Ausgabe (ohne Farbcodes) sammeln, um sie am Ende zu kopieren
+clip_tmp=""
+if (( clip )); then
+  clip_tmp=$(mktemp) || { echo "mktemp ist fehlgeschlagen" >&2; exit 1; }
+  trap 'rm -f "$clip_tmp"' EXIT
+fi
+
 # Wandelt eine LilyPond-Dauer (z. B. 2. 1*2 4*3/2) in Einheiten von 1/256 einer ganzen Note um
 dur_units() {
   local s=$1 base dots mn=1 md=1 d add i
@@ -124,17 +151,24 @@ dur_units() {
 }
 
 # Trennt die Ziffern: "65" -> "6 5", "64+2" -> "6 4+ 2", "_+6" -> "_+ 6".
-# Jede Ziffer (oder _) ist eine Bezifferung; die Zeichen + - ! \\ \+ \! bleiben an der
-# davorstehenden Ziffer. Die Klammern [ ] dürfen an Anfang/Ende einer Bezifferung stehen.
+# Jede Ziffer (oder _) ist eine Bezifferung; die Zeichen + - ! \ bleiben an der davorstehenden
+# Ziffer. Ein einzelnes \ (oder \\) wird zu \\ (durchgestrichene Ziffer); \+ und \! bleiben
+# die LilyPond-Zeichen. Die Klammern [ ] dürfen an Anfang/Ende einer Bezifferung stehen.
 expand_figs() {
-  local s=${1//[[:space:]]/} out=""
-  [[ $s == [-+!\\]* ]] && s="_$s"      # Vorzeichen ohne Ziffer gilt für _ : "-" -> "_-"
-  local re='^(\[?([0-9]|_)(\\\\|\\[+!]|[-+!])*\]?)(.*)$'
+  local s=${1//[[:space:]]/} out="" bs='\' p1=$'\001' p2=$'\002'
+  s=${s//"$bs$bs"/"$bs"}               # \\ wird wie \ behandelt
+  s=${s//"$bs+"/"$p1"}                 # \+ und \! bleiben eigene LilyPond-Zeichen (Platzhalter)
+  s=${s//"$bs!"/"$p2"}
+  s=${s//"$bs"/"$bs$bs"}               # übrig gebliebenes \ -> \\ (durchgestrichene Ziffer)
+  [[ ${s:0:1} == [-+!"$bs""$p1""$p2"] ]] && s="_$s"   # Vorzeichen ohne Ziffer gilt für _ : "-" -> "_-"
+  local re='^(\[?([0-9]|_)([-+!]|\\\\|['"$p1$p2"'])*\]?)(.*)$'
   while [[ -n $s ]]; do
     [[ $s =~ $re ]] || return 1
     out+="${BASH_REMATCH[1]} "
     s=${BASH_REMATCH[4]}
   done
+  out=${out//"$p1"/"$bs+"}
+  out=${out//"$p2"/"$bs!"}
   echo "${out% }"
 }
 
@@ -158,17 +192,25 @@ err() {
   fi
 }
 
+# Gibt eine Ausgabezeile aus (rot, wenn $2 = 1) und merkt sie für die Zwischenablage (ohne Farbe)
+emit() {
+  if [[ ${2:-0} == 1 ]]; then
+    echo "${RED_OUT}$1${RST_OUT}"
+  else
+    echo "$1"
+  fi
+  if [[ -n $clip_tmp ]]; then
+    printf '%s\n' "$1" >> "$clip_tmp"
+  fi
+}
+
 # Schließt den aktuellen Takt ab: Dauer prüfen, Zähler erhöhen, Zeile ausgeben
 close_bar() {
   if (( tot % BAR != 0 )); then
     err "Der Takt ergibt nicht $timesig (Summe: $tot/$WHOLE einer ganzen Note)"
   fi
   bars=$(( bars + tot / BAR ))
-  if (( bar_err )); then
-    echo "${RED_OUT}${out}| % $bars${RST_OUT}"      # Takt mit Fehler: rot
-  else
-    echo "${out}| % $bars"
-  fi
+  emit "${out}| % $bars" "$bar_err"                   # Takt mit Fehler: rot
   out=""
   tot=0
   bar_err=0
@@ -212,9 +254,9 @@ while IFS= read -r line || [[ -n $line ]]; do
 
   if [[ -z ${line//[[:space:]]/} ]]; then             # Leerzeile oder nur Kommentar
     if [[ $orig == *%* ]]; then
-      echo "${orig#"${orig%%[![:space:]]*}"}"         # Kommentar unverändert ausgeben
+      emit "${orig#"${orig%%[![:space:]]*}"}"         # Kommentar unverändert ausgeben
     else
-      echo
+      emit ""
     fi
     continue
   fi
@@ -242,5 +284,16 @@ done < "${file:-/dev/stdin}"
 
 if (( errors > 0 )); then
   echo "${RED_ERR}Fertig mit $errors Fehler(n).${RST_ERR}" >&2
+  (( clip )) && echo "${RED_ERR}Nichts in die Zwischenablage kopiert.${RST_ERR}" >&2
   exit 1
+fi
+
+if (( clip )); then
+  if copy_to_clipboard "$clip_tmp"; then
+    n=$(wc -l < "$clip_tmp"); n=${n//[[:space:]]/}
+    echo "$n Zeilen in die Zwischenablage kopiert." >&2
+  else
+    echo "Kein Zwischenablage-Programm gefunden (pbcopy, wl-copy, xclip, xsel, clip.exe)." >&2
+    exit 3
+  fi
 fi
