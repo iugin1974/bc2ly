@@ -17,6 +17,7 @@
 #                       64+2/2   ->  <6 4+ 2>2   (+ - ! \ bleiben an der davorstehenden Ziffer)
 #   Durchgestrichen     6\/4     ->  <6\\>4      (\ oder \\ = durchgestrichene Ziffer; \+ und \! wie in LilyPond)
 #   Wiederholung        q/4      ->  q4          (letzter Akkord)
+#   Takt wiederholen    r        (Zeile nur mit r) wiederholt den vorherigen Takt
 #   Dauer weggelassen   /2 6     ->  s2 <6>2     (wie in LilyPond: übernimmt die letzte Dauer,
 #                                                 ohne den Multiplikator *n)
 #   mehrere Ereignisse  54/4 6 _!/2  ->  <5 4>4 <6>4 <_!>2   (Leerzeichen trennen die Ereignisse)
@@ -55,7 +56,8 @@ NOTATION
     64+2/4     ->  <6 4+ 2>4   + - ! \ bleiben an der davorstehenden Ziffer
     _!/2       ->  <_!>2       _ = leere Position
     - + !      ->  <_-> <_+> <_!>   ein Vorzeichen allein gilt für _ (auch +6/4 -> <_+ 6>4)
-    6\/4       ->  <6\\>4      durchgestrichene Ziffer (\ oder \\; \+ und \! gelten wie in LilyPond)
+    r          ->  (Takt)      eine Zeile nur mit r wiederholt den vorherigen Takt
+    6\/4      ->  <6\\>4      durchgestrichene Ziffer (\ oder \\; \+ und \! gelten wie in LilyPond)
     q/4        ->  q4          wiederholt den letzten Akkord
     /2         ->  s2          Pause (Spacer)
     s  oder /  ->  s           Pause mit der zuletzt verwendeten Dauer (z. B. 6/2 s  ->  <6>2 s2)
@@ -179,6 +181,9 @@ if [[ -z ${NO_COLOR:-} ]]; then
   [[ -t 2 ]] && { RED_ERR=$'\033[31m'; RST_ERR=$'\033[0m'; }
   [[ -t 1 ]] && { RED_OUT=$'\033[31m'; RST_OUT=$'\033[0m'; }
 fi
+have_prev=0      # 1, sobald ein Takt abgeschlossen wurde (für r = Takt wiederholen)
+prev_out=""      # Inhalt des letzten Takts
+prev_tot=0       # Dauer des letzten Takts
 bar_err=0        # 1, wenn der Takt in Arbeit einen Fehler enthält
 last_err_line=0  # damit die Quellzeile nur einmal angezeigt wird
 
@@ -211,6 +216,9 @@ close_bar() {
   fi
   bars=$(( bars + tot / BAR ))
   emit "${out}| % $bars" "$bar_err"                   # Takt mit Fehler: rot
+  prev_out=$out
+  prev_tot=$tot
+  have_prev=1
   out=""
   tot=0
   bar_err=0
@@ -266,8 +274,22 @@ while IFS= read -r line || [[ -n $line ]]; do
 
   for (( k = 0; k < nsegs; k++ )); do
     read -ra toks <<< "${segs[k]}"
+    # "r" allein = den vorherigen Takt wiederholen
+    if (( ${#toks[@]} == 1 )) && [[ ${toks[0]} == r ]]; then
+      if (( have_prev )); then
+        out=$prev_out
+        tot=$prev_tot
+        close_bar
+      else
+        err "Es gibt keinen vorherigen Takt, der wiederholt werden könnte"
+        bar_err=0
+      fi
+      continue
+    fi
     for tok in ${toks[@]+"${toks[@]}"}; do
-      if [[ $tok == / ]]; then
+      if [[ $tok == r ]]; then
+        err "r (Takt wiederholen) muss allein in der Zeile stehen"
+      elif [[ $tok == / ]]; then
         add_event "" "$lastdur"                       # "/" allein = Pause mit der letzten Dauer
       elif [[ $tok =~ $tok_re ]]; then
         figs=${BASH_REMATCH[1]}
