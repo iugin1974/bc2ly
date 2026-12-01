@@ -67,6 +67,7 @@ Die Dauer steht nach einem `/` und wird wie in LilyPond geschrieben (`4`, `2.`, 
 | `-` `+` `!` | `<_->` `<_+>` `<_!>` | Ein Vorzeichen allein steht für `_` (auch `+6/4` → `<_+ 6>4`) |
 | `6\/4` | `<6\\>4` | Durchgestrichene Ziffer: `\` (oder `\\`); `\+` und `\!` gelten wie in LilyPond |
 | `q/4` | `q4` | Letzten Akkord wiederholen |
+| `r` | (Takt) | Eine Zeile, die nur `r` enthält, wiederholt den **vorherigen Takt** (`r` = *repeat*) |
 | `/2` | `s2` | Pause (Spacer) |
 | `s` oder `/` | `s` | Pause mit der zuletzt verwendeten Dauer (`6/2 s` → `<6>2 s2`) |
 | `/1*3` | `s1*3` | Mehrere Pausentakte; die Taktnummer springt um 3 weiter |
